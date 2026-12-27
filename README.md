@@ -13,7 +13,7 @@ Works across **Linux (Wayland GNOME/KDE portal, wlroots, X11)** and **Windows 10
   - Linux/POSIX: private `AF_UNIX` socket (`0600`) with `fcntl.flock` lockfile.
   - Windows: loopback-only TCP (`127.0.0.1`, random port) secured with a 256-bit auth token (`hmac.compare_digest`) and `msvcrt.locking`.
 - **Per-client coordinate isolation**: each MCP client tracks its own last screenshot mapping (`image` → `logical`), so concurrent CLI and GUI sessions never overwrite each other's coordinates.
-- **Vision-friendly, fast screenshots**: lazy PipeWire `Gst.Sample` capture (zero 60 FPS buffer copies or `videoconvert` work while idle), `BGRx`/`RGBx`/`RGB` passthrough, SIMD `reduce()` + `BILINEAR` downscaling (`~5×` faster than `LANCZOS` + `optimize=True`), JPEG/PNG output, `region` crop/zoom, optional translucent labeled coordinate grid (`grid=true`), and `screenshot_after=true` (`40 ms` default settle delay) on input actions.
+- **Vision-friendly, fast screenshots**: lazy PipeWire `Gst.Sample` capture (zero 60 FPS buffer copies or `videoconvert` work while idle), `BGRx`/`BGRA`/`RGBx`/`RGBA`/`RGB`/`BGR` passthrough, SIMD `reduce()` + `BILINEAR` downscaling (`~4×` faster for JPEG including dropped `frame.copy()`, `~5.7×` faster for PNG vs `LANCZOS` + `optimize=True`; `LANCZOS` kept for cropped PNG regions), JPEG/PNG output (`max_width=1280`, `quality=76` defaults), `region` crop/zoom, optional translucent labeled coordinate grid (`grid=true`), and `screenshot_after=true` (`40 ms` default settle delay; `60 ms` for `keyboard_type`) on input actions.
 - **Direct IPC & batched actions**: skips redundant `ping` round-trips when the daemon is running, exposes `batch_actions` to execute multi-step UI sequences in a single MCP turn, and batches Windows `KEYEVENTF_UNICODE` typing into chunked `SendInput` calls.
 - **Accurate HiDPI & fractional scaling on GNOME/Mutter**:
   - Uses a built-in pure `Gio.DBus` `xdg-desktop-portal` client by default (avoids the `libportal 0.11.0` `persist_mode` bug on `xdg-desktop-portal 1.22+` while keeping persistent `restore_token` working).
@@ -35,7 +35,7 @@ Works across **Linux (Wayland GNOME/KDE portal, wlroots, X11)** and **Windows 10
 | **X11 (XFCE, Cinnamon, MATE, i3, X11 GNOME/KDE)** | `x11` (auto) | `scrot` / `import` / `ffmpeg` / `ImageGrab` | `xdotool` | `xclip` / `xsel` |
 | **Windows 10 / 11** | `windows` (auto) | Win32 GDI `BitBlt` + live cursor (`PIL.ImageGrab` fallback) | Win32 `SendInput` + `KEYEVENTF_UNICODE` (Per-Monitor DPI Aware v2, multi-monitor) | Win32 Clipboard |
 
-> **Verification status**: Linux GNOME 51.2 / Wayland (`portal`) is tested live end-to-end (including fractional scaling `1920x1200` logical / `3200x2000` buffer, `restore_token`, capture, clipboard, keyboard, and exact cursor positioning). The `wlroots`, `x11`, and `windows` backends are covered by unit tests, struct ABI checks, and mocked calls; if you hit an issue on one of those environments, please open an issue with the output of `agy-cursor doctor`.
+> **Verification status**: Linux GNOME 51.2 / Wayland (`portal`) is tested live end-to-end (including fractional scaling `1920x1200` logical / `3200x2000` buffer, `restore_token`, capture, clipboard, keyboard, and exact cursor positioning). Measured live end-to-end latency on GNOME 51.2 (`1280x800` JPEG): `capture` **40–71 ms** (`96 KB`), `move` (`anchor` + relative) **2.63 ms**, `status` RPC **0.38 ms**, `connect` with `restore_token` **178.5 ms**. The `wlroots`, `x11`, and `windows` backends are covered by unit tests, struct ABI checks, and mocked calls; if you hit an issue on one of those environments, please open an issue with the output of `agy-cursor doctor`.
 
 ---
 
@@ -130,7 +130,7 @@ After running the installer:
 | `screen_status` | Daemon state, active backend, `granted_devices`, `pointer_coord_space`, monitors, and warnings (no dialog) |
 | `screen_connect` | Open or restore the desktop session (`reset_token=true` forces a fresh GNOME/KDE permission dialog) |
 | `screen_disconnect` | Release held keys/buttons, stop streams, and close the portal session |
-| `screen_capture` | Capture a monitor (`jpeg`/`png`, `quality`, `max_width`, `region`, `grid=true`, `grid_step`, `save_path`) |
+| `screen_capture` | Capture a monitor (`jpeg`/`png`, defaults `quality=76`, `max_width=1280`; supports `region`, `grid=true`, `grid_step`, `save_path`) |
 | `mouse_move` | Absolute, relative (`relative=true`), or `smooth=true` move; optional `screenshot_after=true` and `delay_ms` |
 | `mouse_click` | Click `left`/`right`/`middle`/`back`/`forward` (`clicks=1..5`, optional `x, y`, `screenshot_after=true`) |
 | `mouse_button` | Low-level button `down` / `up` |
@@ -139,7 +139,7 @@ After running the installer:
 | `keyboard_key` | Key or hotkey combo (`Return`, `Escape`, `ctrl+c`, `ctrl+shift+t`, `alt+Tab`, `super`, `win+d`) |
 | `keyboard_type` | UTF-8 text input (`method="auto"\|"keysym"\|"clipboard"`, `paste_shortcut="ctrl+shift+v"` for Linux terminals) |
 | `clipboard_get` / `clipboard_set` | Read / write plain UTF-8 clipboard text |
-| `batch_actions` | Execute multiple steps (`move`, `click`, `button`, `drag`, `scroll`, `key`, `type`, `wait`, `capture`) in a single MCP turn with one optional final screenshot |
+| `batch_actions` | Execute multiple steps (`move`, `click`, `button`, `drag`, `scroll`, `key`, `type`, `wait`, `capture`) in a single MCP turn with one optional final screenshot (`screenshot_after`, `delay_ms`, `max_width`, `quality`, `grid`) |
 
 By default in MCP, coordinates use `coord_space="image"` (pixel coordinates directly in the most recent `screen_capture` image, automatically mapped through resizing and `region` crops). You can also pass `"logical"` or `"normalized"` (`0..1000`).
 
