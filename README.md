@@ -68,7 +68,7 @@ Set `AGY_CURSOR_ALL_TOOLS=1` to list the single-step `mouse_*` / `keyboard_*` to
 | **X11 (XFCE, Cinnamon, MATE, i3, X11 GNOME/KDE)** | `x11` (auto) | `scrot` / `import` / `ffmpeg` / `ImageGrab` | `xdotool` | `xclip` / `xsel` |
 | **Windows 10 / 11** | `windows` (auto) | Win32 GDI `BitBlt` + live cursor (`PIL.ImageGrab` fallback) | Win32 `SendInput` + `KEYEVENTF_UNICODE` (Per-Monitor DPI Aware v2, multi-monitor) | Win32 Clipboard |
 
-> **`see` / `act` on Windows**: element reads were checked with Windows Python under Wine, which does not implement UI Automation clicks and text entry. Check those on real Windows with `python tests/windows_live.py` (opens a small window for a few seconds).
+> **`see` / `act` on Windows**: tested live on every push against a real Win32 window on `windows-latest` (reads 17–72 ms; a five-step form 0.7 s). Browsers on Windows are not covered by that test. Run it yourself with `python tests/windows_live.py`.
 >
 > **Verification status**: Linux GNOME 51.2 / Wayland (`portal`) is tested live end-to-end (including fractional scaling `1920x1200` logical / `3200x2000` buffer, `restore_token`, capture, clipboard, keyboard, and exact cursor positioning). Measured live end-to-end latency on GNOME 51.2 (`1280x800` JPEG): `capture` **40–71 ms** (`96 KB`), `move` (`anchor` + relative) **2.63 ms**, `status` RPC **0.38 ms**, `connect` with `restore_token` **178.5 ms**. The `wlroots`, `x11`, and `windows` backends are covered by unit tests, struct ABI checks, and mocked calls; if you hit an issue on one of those environments, please open an issue with the output of `agy-cursor doctor`.
 
