@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agy-cursor"
+version = "1.0.0"
+description = "Cross-platform Linux & Windows desktop viewing and cursor/keyboard control MCP server & CLI for Antigravity (Wayland portal, wlroots, X11, Windows)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "Pillow>=9.0",
+]
+
+[project.scripts]
+agy-cursor = "agy_cursor.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["agy_cursor*"]

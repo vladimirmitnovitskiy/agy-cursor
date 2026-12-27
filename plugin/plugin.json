@@ -1,0 +1,7 @@
+{
+  "name": "agy-cursor",
+  "version": "1.0.0",
+  "description": "Desktop screen viewing and cursor/keyboard control for Antigravity (Linux Wayland/X11 and Windows 10/11).",
+  "repository": "https://github.com/vladimirmitnovitskiy/agy-cursor",
+  "homepage": "https://github.com/vladimirmitnovitskiy/agy-cursor"
+}
