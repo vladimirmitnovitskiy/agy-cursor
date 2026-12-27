@@ -217,6 +217,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[{(time.perf_counter() - started) * 1000:.0f} ms]", file=sys.stderr)
             return 0
 
+        if cmd == "a11y" and config.IS_WINDOWS:
+            print("UI Automation is always on in Windows; nothing to switch.")
+            print(f"Readable windows: {a11y.describe_windows(a11y.open_desktop().windows()) or 'none'}")
+            return 0
+
         if cmd == "a11y":
             key = ["org.gnome.desktop.interface", "toolkit-accessibility"]
             if args.state != "status":

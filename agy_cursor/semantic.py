@@ -81,8 +81,8 @@ def format_change(old: a11y.Snapshot | None, new: a11y.Snapshot) -> str:
 
 
 class SemanticSession:
-    def __init__(self, send: SendInput, desktop: a11y.Desktop | None = None) -> None:
-        self.desktop = desktop or a11y.Desktop()
+    def __init__(self, send: SendInput, desktop: a11y.BaseDesktop | None = None) -> None:
+        self.desktop = desktop or a11y.open_desktop()
         self._send = send
         self.last: a11y.Snapshot | None = None
 

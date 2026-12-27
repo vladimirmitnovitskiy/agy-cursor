@@ -436,8 +436,8 @@ TOOLS: list[dict[str, Any]] = [
 
 
 def listed_tools() -> list[dict[str, Any]]:
-    if not sys.platform.startswith("linux"):
-        return TOOLS  # see/act need AT-SPI
+    if sys.platform != "win32" and not sys.platform.startswith("linux"):
+        return TOOLS  # see/act need UI Automation or AT-SPI
     if os.environ.get("AGY_CURSOR_ALL_TOOLS", "").strip() == "1":
         return SEMANTIC_TOOLS + TOOLS
     return SEMANTIC_TOOLS + [t for t in TOOLS if t["name"] in CORE_PIXEL_TOOLS]

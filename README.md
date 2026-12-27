@@ -12,9 +12,9 @@ A model turn takes seconds; a click takes milliseconds. In a real 469-call sessi
 screenshot loop spent three turns per action, because Antigravity saves MCP images to disk
 and the model has to open the file: `click` → `screen_capture` → `read_file`.
 
-On Linux the default tools avoid that loop:
+The default tools avoid that loop:
 
-- **`see`** reads a window as text through the accessibility tree (AT-SPI), with numbered controls.
+- **`see`** reads a window as text through the accessibility tree (AT-SPI on Linux, UI Automation on Windows), with numbered controls.
 - **`act`** runs a whole sequence (click, type, wait for the next screen, click again) in one
   call and replies with only what changed.
 
@@ -27,7 +27,7 @@ On Linux the default tools avoid that loop:
 Element clicks need no pointer, screen-sharing session, or window focus. Pixel tools remain
 for canvases, games, and apps without an accessibility tree.
 
-**Browsers need one switch**, then a browser restart:
+**On Linux, browsers need one switch**, then a browser restart. On Windows there is nothing to turn on:
 
 ```bash
 agy-cursor a11y on     # sets org.gnome.desktop.interface toolkit-accessibility
@@ -68,6 +68,8 @@ Set `AGY_CURSOR_ALL_TOOLS=1` to list the single-step `mouse_*` / `keyboard_*` to
 | **X11 (XFCE, Cinnamon, MATE, i3, X11 GNOME/KDE)** | `x11` (auto) | `scrot` / `import` / `ffmpeg` / `ImageGrab` | `xdotool` | `xclip` / `xsel` |
 | **Windows 10 / 11** | `windows` (auto) | Win32 GDI `BitBlt` + live cursor (`PIL.ImageGrab` fallback) | Win32 `SendInput` + `KEYEVENTF_UNICODE` (Per-Monitor DPI Aware v2, multi-monitor) | Win32 Clipboard |
 
+> **`see` / `act` on Windows**: element reads were checked with Windows Python under Wine, which does not implement UI Automation clicks and text entry. Check those on real Windows with `python tests/windows_live.py` (opens a small window for a few seconds).
+>
 > **Verification status**: Linux GNOME 51.2 / Wayland (`portal`) is tested live end-to-end (including fractional scaling `1920x1200` logical / `3200x2000` buffer, `restore_token`, capture, clipboard, keyboard, and exact cursor positioning). Measured live end-to-end latency on GNOME 51.2 (`1280x800` JPEG): `capture` **40–71 ms** (`96 KB`), `move` (`anchor` + relative) **2.63 ms**, `status` RPC **0.38 ms**, `connect` with `restore_token` **178.5 ms**. The `wlroots`, `x11`, and `windows` backends are covered by unit tests, struct ABI checks, and mocked calls; if you hit an issue on one of those environments, please open an issue with the output of `agy-cursor doctor`.
 
 ---
@@ -160,8 +162,8 @@ After running the installer:
 
 | Tool | Description |
 | --- | --- |
-| `see` | Linux: read a window as text with numbered controls (`window`, `find`, `toolbar`, `max_lines`) |
-| `act` | Linux: run `steps` (`click`, `type`, `key`, `scroll`, `wait_for`, ...) by `ref`, `name`, or `x, y`; returns the changes |
+| `see` | Read a window as text with numbered controls (`window`, `find`, `toolbar`, `max_lines`) |
+| `act` | Run `steps` (`click`, `type`, `key`, `scroll`, `wait_for`, ...) by `ref`, `name`, or `x, y`; returns the changes |
 | `screen_status` | Daemon state, active backend, `granted_devices`, `pointer_coord_space`, monitors, and warnings (no dialog) |
 | `screen_connect` | Open or restore the desktop session (`reset_token=true` forces a fresh GNOME/KDE permission dialog) |
 | `screen_disconnect` | Release held keys/buttons, stop streams, and close the portal session |

@@ -23,7 +23,7 @@ Antigravity CLI and Antigravity GUI.
 - **Windows 10/11**: Win32 `ctypes` (`SendInput`, GDI `BitBlt` + cursor draw,
   `PIL.ImageGrab` fallback, Win32 clipboard, per-monitor DPI awareness).
 
-## Fast path (Linux): `see` and `act`
+## Fast path (Linux and Windows): `see` and `act`
 
 Each tool call costs you seconds; the work inside it costs milliseconds. Aim for
 the fewest calls.
@@ -51,8 +51,11 @@ the fewest calls.
    most text fields work there; `key` steps need focus.
 4. Use `screen_capture` only for things that are not text: images, canvas, games,
    layout. Then click with `{"do": "click", "x": .., "y": ..}` inside `act`.
-5. If `see` says a browser exposes no accessibility tree, tell the user to run
+5. On Linux, if `see` says a browser exposes no accessibility tree, tell the user to run
    `agy-cursor a11y on` and restart the browser. Until then use screenshots.
+6. On Windows, clicking a list or tree item selects it; follow with
+   `{"do": "key", "combo": "Return"}` to open it. Windows running as administrator
+   cannot be controlled from a normal process.
 
 The rest of this file covers the pixel path. There the individual tools
 (`mouse_click`, `keyboard_key`, ...) correspond to `act` steps (`click`, `key`, ...).
@@ -69,10 +72,10 @@ The rest of this file covers the pixel path. There the individual tools
    for compositor logical coordinates or `coord_space="normalized"` for
    `0..1000`.
 3. **Minimize round-trips**:
-   - On Windows, prefer `batch_actions` whenever executing multiple known steps (e.g.,
+   - Outside `act`, prefer `batch_actions` whenever executing multiple known steps (e.g.,
      `click` → `type` → `key` → `wait`) — it runs them in one MCP turn and
      returns a single final screenshot.
-   - For single steps there, set `screenshot_after=true` on `mouse_click`,
+   - For single steps, set `screenshot_after=true` on `mouse_click`,
      `mouse_drag`, `mouse_scroll`, `keyboard_key`, or `keyboard_type` to inspect
      the result in the same turn.
 4. **Layouts & typing**:

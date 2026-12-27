@@ -1,5 +1,6 @@
-"""Semantic UI access over AT-SPI (Linux): read a window as text, act on elements directly.
+"""Semantic UI access: read a window as text, act on elements directly.
 
+Shared vocabulary plus the AT-SPI (Linux) implementation; Windows lives in ``uia``.
 Talks raw D-Bus to the accessibility bus. Every read is pipelined (all calls for a
 tree level are in flight at once), so cost scales with round trips, not node count.
 Browsers additionally answer ``Collection.GetMatches`` with only the on-screen nodes.
@@ -10,6 +11,7 @@ Needs no portal session, pointer, screenshot, or window focus.
 from __future__ import annotations
 
 import re
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -189,15 +191,74 @@ def diff_lines(old: list[str], new: list[str]) -> tuple[list[str], list[str]]:
     return minus(old, new), minus(new, old)
 
 
-class Desktop:
+class BaseDesktop:
+    """What see/act need from a platform: windows, snapshots, and element actions."""
+
+    def __init__(self) -> None:
+        self._refs: dict[tuple[str, str], int] = {}
+        self._by_ref: dict[int, Node] = {}
+
+    def windows(self) -> list[Window]:
+        raise NotImplementedError
+
+    def snapshot(self, window: str | None = None) -> Snapshot:
+        raise NotImplementedError
+
+    def click(self, node: Node) -> None:
+        raise NotImplementedError
+
+    def focus(self, node: Node) -> bool:
+        raise NotImplementedError
+
+    def set_text(self, node: Node, text: str) -> bool:
+        raise NotImplementedError
+
+    def scroll_to(self, node: Node) -> bool:
+        raise NotImplementedError
+
+    def pick_window(self, query: str | None = None) -> Window:
+        wins = self.windows()
+        if query:
+            q = query.casefold()
+            hits = [w for w in wins if q in w.title.casefold() or q in w.app.casefold()]
+            if not hits:
+                raise ElementNotFound(f"No window matches {query!r}. Open: {describe_windows(wins)}")
+            return next((w for w in hits if w.active), hits[0])
+        # A modal dialog and its parent can both claim ACTIVE; the later child is on top.
+        active = [w for w in wins if w.active and w.app != "gnome-shell"]
+        if not active:
+            raise A11yUnavailable(
+                "The focused window exposes no accessibility tree. "
+                f"Readable windows: {describe_windows(wins) or 'none'}"
+            )
+        return active[-1]
+
+    def _register(self, nodes: list[Node]) -> None:
+        """Give every element a number that stays the same between reads."""
+        for n in nodes:
+            n.ref = self._refs.setdefault((n.bus, n.path), len(self._refs) + 1)
+            self._by_ref[n.ref] = n
+
+    def resolve(self, snap: Snapshot | None, ref: int | None, name: str | None, *, editable: bool = False) -> Node:
+        if ref is not None:
+            node = self._by_ref.get(int(ref))
+            if node is None:
+                raise ElementNotFound(f"Unknown element [{ref}]; call see for current numbers")
+            return node
+        node = find_by_name(snap.nodes if snap else [], name or "", editable=editable)
+        if node is None:
+            raise ElementNotFound(f"No visible element named {name!r}")
+        return node
+
+
+class Desktop(BaseDesktop):
     """One client's view of the accessibility bus. Not thread-safe by design."""
 
     def __init__(self) -> None:
+        super().__init__()
         self._conn: Any = None
         self._ctx: Any = None
         self._GLib: Any = None
-        self._refs: dict[tuple[str, str], int] = {}
-        self._by_ref: dict[int, Node] = {}
         self._dead: dict[str, float] = {}
         self._alive: set[str] = set()
 
@@ -314,23 +375,6 @@ class Desktop:
             w.app = names.get(w.bus, "")
         return found
 
-    def pick_window(self, query: str | None = None) -> Window:
-        wins = self.windows()
-        if query:
-            q = query.casefold()
-            hits = [w for w in wins if q in w.title.casefold() or q in w.app.casefold()]
-            if not hits:
-                raise ElementNotFound(f"No window matches {query!r}. Open: {describe_windows(wins)}")
-            return next((w for w in hits if w.active), hits[0])
-        # A modal dialog and its parent can both claim ACTIVE; the later child is on top.
-        active = [w for w in wins if w.active and w.app != "gnome-shell"]
-        if not active:
-            raise A11yUnavailable(
-                "The focused window exposes no accessibility tree. "
-                f"Readable windows: {describe_windows(wins) or 'none'}"
-            )
-        return active[-1]
-
     def _visible_paths(self, w: Window) -> list[tuple[str, str]]:
         """On-screen descendants in reading order."""
         V = self._GLib.Variant
@@ -406,26 +450,11 @@ class Desktop:
                 call(n.bus, n.path, I_PROPS, "Get", count_arg, on_count)
 
         self._run(start)
-        busy = False
-        for n in nodes:
-            busy = busy or (n.role.startswith("document") and n.has(BUSY))
-            key = (n.bus, n.path)
-            n.ref = self._refs.setdefault(key, len(self._refs) + 1)
-            self._by_ref[n.ref] = n
+        self._register(nodes)
+        busy = any(n.role.startswith("document") and n.has(BUSY) for n in nodes)
         return Snapshot(w, nodes, render(nodes), busy)
 
     # -- acting ------------------------------------------------------------
-
-    def resolve(self, snap: Snapshot | None, ref: int | None, name: str | None, *, editable: bool = False) -> Node:
-        if ref is not None:
-            node = self._by_ref.get(int(ref))
-            if node is None:
-                raise ElementNotFound(f"Unknown element [{ref}]; call see for current numbers")
-            return node
-        node = find_by_name(snap.nodes if snap else [], name or "", editable=editable)
-        if node is None:
-            raise ElementNotFound(f"No visible element named {name!r}")
-        return node
 
     def click(self, node: Node) -> None:
         idx = node.click_index
@@ -469,6 +498,14 @@ class Desktop:
     def scroll_to(self, node: Node) -> bool:
         res = self._call(node, I_COMP, "ScrollTo", self._GLib.Variant("(u)", (6,)))
         return bool(res and res[0])
+
+
+def open_desktop() -> BaseDesktop:
+    if sys.platform == "win32":
+        from .uia import UiaDesktop
+
+        return UiaDesktop()
+    return Desktop()
 
 
 def _bits(v: Any) -> int:
