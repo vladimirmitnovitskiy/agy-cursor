@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
-from . import __version__, client, config, imaging
+from . import __version__, a11y, client, config, imaging, semantic
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
@@ -23,6 +24,94 @@ COORD_SPACE_PROP = {
         'or crop region), "logical" (compositor stream logical coords), or '
         '"normalized" (0..1000 across the monitor).'
     ),
+}
+
+_WINDOW_PROP = {
+    "type": "string",
+    "description": "Part of a window title or app name. Default: the focused window.",
+}
+
+SEMANTIC_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "see",
+        "description": (
+            "START HERE. Read a window as text in milliseconds: visible text plus numbered "
+            "controls with their state, e.g. [12] button \"Save\". No screenshot, no second "
+            "call to open an image. If the window exposes no text it returns a screenshot instead."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "window": _WINDOW_PROP,
+                "find": {"type": "string", "description": "Show only lines containing this text."},
+                "toolbar": {"type": "boolean", "default": False, "description": "Include browser toolbar controls."},
+                "max_lines": {"type": "integer", "minimum": 10, "maximum": 1000, "default": 150},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "act",
+        "description": (
+            "Do a whole sequence in ONE call and get back what changed on screen as text, so no "
+            "follow-up see/screenshot is needed. Put every step you can already predict into one "
+            "call, including steps on screens that have not appeared yet: targets given by name "
+            "are waited for automatically. Example steps: "
+            "[{\"do\":\"click\",\"ref\":12},{\"do\":\"type\",\"name\":\"Email\",\"text\":\"a@b.c\"},"
+            "{\"do\":\"click\",\"name\":\"Next\"},{\"do\":\"wait_for\",\"text\":\"Welcome\"}]"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "steps": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": semantic.MAX_STEPS,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "do": {
+                                "type": "string",
+                                "enum": ["click", "type", "key", "scroll", "wait_for", "wait", "move", "drag", "button"],
+                            },
+                            "ref": {"type": "integer", "description": "Element number from see/act output."},
+                            "name": {"type": "string", "description": "Element label, instead of ref."},
+                            "text": {
+                                "type": "string",
+                                "description": "type: text to enter (replaces the target field's content). wait_for: text to appear.",
+                            },
+                            "enter": {"type": "boolean", "description": "type: press Enter afterwards."},
+                            "combo": {"type": "string", "description": "key: e.g. ctrl+l, Return, alt+Tab."},
+                            "gone": {"type": "boolean", "description": "wait_for: wait until the text disappears."},
+                            "timeout_ms": {"type": "integer", "minimum": 0, "maximum": 30000},
+                            "ms": {"type": "integer", "minimum": 0, "maximum": 10000, "description": "wait: duration."},
+                            "x": {"type": "number", "description": "Pixel target on the last screen_capture, when there is no element."},
+                            "y": {"type": "number"},
+                            "dx": {"type": "number"},
+                            "dy": {"type": "number", "description": "scroll: positive = down."},
+                        },
+                        "required": ["do"],
+                        "additionalProperties": True,
+                    },
+                },
+                "window": _WINDOW_PROP,
+                "screenshot": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Also return an image; only for judging visuals.",
+                },
+            },
+            "required": ["steps"],
+            "additionalProperties": False,
+        },
+    },
+]
+
+# Shown by default next to see/act. The single-step mouse_*/keyboard_* tools stay callable but
+# unlisted: they cost a model turn per step, and `act` covers all of them.
+CORE_PIXEL_TOOLS = {
+    "screen_capture", "screen_status", "screen_connect", "screen_disconnect",
+    "clipboard_get", "clipboard_set",
 }
 
 TOOLS: list[dict[str, Any]] = [
@@ -346,8 +435,17 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
+def listed_tools() -> list[dict[str, Any]]:
+    if not sys.platform.startswith("linux"):
+        return TOOLS  # see/act need AT-SPI
+    if os.environ.get("AGY_CURSOR_ALL_TOOLS", "").strip() == "1":
+        return SEMANTIC_TOOLS + TOOLS
+    return SEMANTIC_TOOLS + [t for t in TOOLS if t["name"] in CORE_PIXEL_TOOLS]
+
+
 class McpServer:
     def __init__(self) -> None:
+        self._semantic = semantic.SemanticSession(self._send_input)
         # Per-client capture mappings prevent concurrent CLI and GUI sessions
         # sharing the daemon from overwriting each other's image coordinate frames.
         self._last_captures: dict[int, imaging.CaptureMapping] = {}
@@ -421,8 +519,35 @@ class McpServer:
             content.extend(self._capture_content(shot_params))
         return content
 
+    def _send_input(self, tool: str, args: dict[str, Any]) -> None:
+        content, is_error = self.call_tool(tool, args)
+        if is_error:
+            raise RuntimeError(content[0]["text"].removeprefix("Error: "))
+
+    def _see(self, args: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
+        try:
+            return ([{"type": "text", "text": self._semantic.see(args)}], False)
+        except a11y.A11yUnavailable as exc:
+            note = f"{exc}\nScreenshot instead; target it with x/y in act steps."
+            return ([{"type": "text", "text": note}, *self._capture_content({"monitor": 0})], False)
+
+    def _act(self, args: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
+        text, had_error, need_image = self._semantic.act(args)
+        content: list[dict[str, Any]] = [{"type": "text", "text": text}]
+        if need_image or args.get("screenshot"):
+            try:
+                content.extend(self._capture_content({"monitor": 0, "fresh": True}))
+            except Exception as exc:
+                # The steps already ran: report that rather than inviting a blind retry.
+                content.append({"type": "text", "text": f"Screenshot failed: {exc}"})
+        return (content, had_error)
+
     def call_tool(self, name: str, args: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
         try:
+            if name == "see":
+                return self._see(args)
+            if name == "act":
+                return self._act(args)
             if name == "screen_status":
                 if not client.is_running():
                     res = {
@@ -733,7 +858,7 @@ class McpServer:
             return {"jsonrpc": "2.0", "id": req_id, "result": {}}
 
         if method == "tools/list":
-            return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": listed_tools()}}
 
         if method == "tools/call":
             name = str(params.get("name", ""))

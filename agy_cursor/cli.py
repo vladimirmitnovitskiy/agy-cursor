@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
-from . import backends, client, config, daemon, imaging, mcp_server
+from . import a11y, backends, client, config, daemon, imaging, mcp_server, semantic
 
 
 def _print_json(data: Any) -> None:
@@ -62,6 +64,14 @@ def build_parser() -> argparse.ArgumentParser:
         "doctor", help="Inspect desktop environment, dependencies, and selected backend."
     )
     p_doctor.add_argument("--json", action="store_true", help="Output JSON.")
+
+    p_see = sub.add_parser("see", help="Read a window as text via the accessibility tree.")
+    p_see.add_argument("window", nargs="?", default=None, help="Part of a title or app name (default: focused).")
+    p_see.add_argument("--find", default=None)
+    p_see.add_argument("--toolbar", action="store_true", help="Include browser toolbar controls.")
+
+    p_a11y = sub.add_parser("a11y", help="Show or switch desktop accessibility (lets browsers expose page text).")
+    p_a11y.add_argument("state", nargs="?", choices=["status", "on", "off"], default="status")
 
     p_status = sub.add_parser("status", help="Show daemon and portal session status.")
     p_status.add_argument("--json", action="store_true", help="Output JSON.")
@@ -200,6 +210,26 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if report["selected_ready"] else 1
 
     try:
+        if cmd == "see":
+            started = time.perf_counter()
+            session = semantic.SemanticSession(lambda *_a: None)
+            print(session.see({"window": args.window, "find": args.find, "toolbar": args.toolbar}))
+            print(f"[{(time.perf_counter() - started) * 1000:.0f} ms]", file=sys.stderr)
+            return 0
+
+        if cmd == "a11y":
+            key = ["org.gnome.desktop.interface", "toolkit-accessibility"]
+            if args.state != "status":
+                value = "true" if args.state == "on" else "false"
+                subprocess.run(["gsettings", "set", *key, value], check=True)
+            out = subprocess.run(["gsettings", "get", *key], capture_output=True, text=True, check=True)
+            enabled = out.stdout.strip() == "true"
+            print(f"toolkit-accessibility: {'on' if enabled else 'off'}")
+            if args.state != "status":
+                print("Restart browsers for the change to take effect.")
+            print(f"Readable windows: {a11y.describe_windows(a11y.Desktop().windows()) or 'none'}")
+            return 0
+
         if cmd == "status":
             if not client.is_running():
                 info = {

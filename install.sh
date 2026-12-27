@@ -105,5 +105,10 @@ esac
 echo ""
 echo "Environment check (agy-cursor doctor):"
 "${BIN_DEST}" doctor || echo "(Install the missing dependencies above before connecting.)"
+if command -v gsettings >/dev/null 2>&1 &&
+  [[ "$(gsettings get org.gnome.desktop.interface toolkit-accessibility 2>/dev/null)" == "false" ]]; then
+  echo ""
+  echo "Browsers hide page text from fast mode until you run: agy-cursor a11y on  (then restart them)"
+fi
 echo ""
 echo "Next: run /mcp (or restart agy) in CLI, or check Plugins > Installed in Antigravity GUI."

@@ -23,7 +23,41 @@ Antigravity CLI and Antigravity GUI.
 - **Windows 10/11**: Win32 `ctypes` (`SendInput`, GDI `BitBlt` + cursor draw,
   `PIL.ImageGrab` fallback, Win32 clipboard, per-monitor DPI awareness).
 
-## Workflow
+## Fast path (Linux): `see` and `act`
+
+Each tool call costs you seconds; the work inside it costs milliseconds. Aim for
+the fewest calls.
+
+1. `see` once. It returns the focused window as text with numbered controls:
+   `[12] button "Save"`, `[7] radio "Yes" (checked)`, `[9] entry "Email" = "a@b"`.
+2. `act` with **every step you can already predict**, in one call:
+   ```json
+   {"steps": [
+     {"do": "click", "ref": 7},
+     {"do": "type", "name": "Email", "text": "a@b.c"},
+     {"do": "click", "name": "Next"},
+     {"do": "click", "name": "Confirm"},
+     {"do": "wait_for", "text": "Thank you"}
+   ]}
+   ```
+   - Its reply already contains what changed on screen. Do **not** call `see` or
+     `screen_capture` afterwards to check.
+   - Target by `ref` for something you have seen, by `name` for something that will
+     appear later; names are waited for automatically, so skip `wait`.
+   - `type` replaces the field's content. Add `"enter": true` to submit.
+   - On a failed step, the reply says which one and shows the current screen;
+     continue from there instead of repeating the whole sequence.
+3. Pass `window` ("Firefox") to work in a window that is not focused. Clicks and
+   most text fields work there; `key` steps need focus.
+4. Use `screen_capture` only for things that are not text: images, canvas, games,
+   layout. Then click with `{"do": "click", "x": .., "y": ..}` inside `act`.
+5. If `see` says a browser exposes no accessibility tree, tell the user to run
+   `agy-cursor a11y on` and restart the browser. Until then use screenshots.
+
+The rest of this file covers the pixel path. There the individual tools
+(`mouse_click`, `keyboard_key`, ...) correspond to `act` steps (`click`, `key`, ...).
+
+## Pixel workflow
 
 1. **Observe first**: Call `screen_capture` before clicking. Pass `grid=true`
    if targeting small or dense UI elements, or `region={x, y, width, height}` to
@@ -35,10 +69,10 @@ Antigravity CLI and Antigravity GUI.
    for compositor logical coordinates or `coord_space="normalized"` for
    `0..1000`.
 3. **Minimize round-trips**:
-   - Prefer `batch_actions` whenever executing multiple known steps (e.g.,
+   - On Windows, prefer `batch_actions` whenever executing multiple known steps (e.g.,
      `click` → `type` → `key` → `wait`) — it runs them in one MCP turn and
      returns a single final screenshot.
-   - For single steps, set `screenshot_after=true` on `mouse_click`,
+   - For single steps there, set `screenshot_after=true` on `mouse_click`,
      `mouse_drag`, `mouse_scroll`, `keyboard_key`, or `keyboard_type` to inspect
      the result in the same turn.
 4. **Layouts & typing**:

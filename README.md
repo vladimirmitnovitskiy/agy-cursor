@@ -6,6 +6,39 @@ Works across **Linux (Wayland GNOME/KDE portal, wlroots, X11)** and **Windows 10
 
 ---
 
+## Why it is fast
+
+A model turn takes seconds; a click takes milliseconds. In a real 469-call session the
+screenshot loop spent three turns per action, because Antigravity saves MCP images to disk
+and the model has to open the file: `click` → `screen_capture` → `read_file`.
+
+On Linux the default tools avoid that loop:
+
+- **`see`** reads a window as text through the accessibility tree (AT-SPI), with numbered controls.
+- **`act`** runs a whole sequence (click, type, wait for the next screen, click again) in one
+  call and replies with only what changed.
+
+| Measured on Fedora 45 (warm) / GNOME 51.2 | Time |
+| --- | --- |
+| `see`, web page with 1450 nodes (Firefox / Chromium) | 27 / 65 ms |
+| `see`, native GTK and Qt windows | 10–50 ms |
+| `act`, one click including waiting for the page to settle | 140–170 ms |
+
+Element clicks need no pointer, screen-sharing session, or window focus. Pixel tools remain
+for canvases, games, and apps without an accessibility tree.
+
+**Browsers need one switch**, then a browser restart:
+
+```bash
+agy-cursor a11y on     # sets org.gnome.desktop.interface toolkit-accessibility
+agy-cursor see         # read the focused window
+agy-cursor see firefox --find login
+```
+
+Set `AGY_CURSOR_ALL_TOOLS=1` to list the single-step `mouse_*` / `keyboard_*` tools as well.
+
+---
+
 ## Features
 
 - **Unified CLI & GUI MCP plugin**: installs once into `~/.gemini/config/plugins/agy-cursor` (Linux) or `%USERPROFILE%\.gemini\config\plugins\agy-cursor` (Windows).
@@ -127,6 +160,8 @@ After running the installer:
 
 | Tool | Description |
 | --- | --- |
+| `see` | Linux: read a window as text with numbered controls (`window`, `find`, `toolbar`, `max_lines`) |
+| `act` | Linux: run `steps` (`click`, `type`, `key`, `scroll`, `wait_for`, ...) by `ref`, `name`, or `x, y`; returns the changes |
 | `screen_status` | Daemon state, active backend, `granted_devices`, `pointer_coord_space`, monitors, and warnings (no dialog) |
 | `screen_connect` | Open or restore the desktop session (`reset_token=true` forces a fresh GNOME/KDE permission dialog) |
 | `screen_disconnect` | Release held keys/buttons, stop streams, and close the portal session |

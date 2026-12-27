@@ -345,8 +345,10 @@ class TestDaemonAndMcp(unittest.TestCase):
             self.assertEqual(resp2["id"], 2)
             names = {t["name"] for t in resp2["result"]["tools"]}
             self.assertIn("screen_capture", names)
-            self.assertIn("mouse_click", names)
-            self.assertIn("keyboard_type", names)
+            if sys.platform.startswith("linux"):
+                self.assertLessEqual({"see", "act"}, names)
+                # Per-step tools stay callable but unlisted, so models use act.
+                self.assertNotIn("mouse_click", names)
         finally:
             if proc.poll() is None:
                 proc.kill()
