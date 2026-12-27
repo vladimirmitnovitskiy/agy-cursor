@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import io
 import math
 from dataclasses import asdict, dataclass
@@ -36,6 +37,7 @@ FONT_CANDIDATES = (
 )
 
 
+@functools.lru_cache(maxsize=8)
 def _load_font(size: int = 12) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
     for path in FONT_CANDIDATES:
         try:
@@ -238,8 +240,8 @@ def process_capture(
     logical_w: int,
     logical_h: int,
     fmt: str = "jpeg",
-    quality: int = 82,
-    max_width: int = 1440,
+    quality: int = 76,
+    max_width: int = 1280,
     region: dict[str, int] | None = None,
     grid: bool = False,
     grid_step: int = 0,
@@ -275,10 +277,20 @@ def process_capture(
     # Never downscale a tiny zoomed region below its native buffer size unless max_width forces it.
     if img.width > target_w and target_w > 0:
         new_h = max(1, int(round(img.height * (target_w / img.width))))
-        img = img.resize((target_w, new_h), Image.Resampling.LANCZOS)
+        # Fast SIMD box pre-reduction when shrinking >=2x (e.g. 3200x2000 -> 1280x800).
+        if img.width >= target_w * 2 and img.height >= new_h * 2:
+            factor = max(2, min(img.width // target_w, img.height // new_h))
+            img = img.reduce(factor)
+        if img.size != (target_w, new_h):
+            resample = (
+                Image.Resampling.LANCZOS
+                if (region is not None and fmt_low == "png")
+                else Image.Resampling.BILINEAR
+            )
+            img = img.resize((target_w, new_h), resample)
     elif region is None and img.width != logical_w and (max_width == 0 or logical_w <= max_width):
         # Match logical dimensions exactly when max_width allows, keeping HiDPI coords 1:1.
-        img = img.resize((logical_w, logical_h), Image.Resampling.LANCZOS)
+        img = img.resize((logical_w, logical_h), Image.Resampling.BILINEAR)
 
     img_w, img_h = img.size
 
@@ -304,10 +316,10 @@ def process_capture(
 
     out = io.BytesIO()
     if fmt_low == "jpeg":
-        img.save(out, format="JPEG", quality=quality, optimize=True)
+        img.save(out, format="JPEG", quality=quality, optimize=False)
         mime_type = "image/jpeg"
     else:
-        img.save(out, format="PNG", optimize=True)
+        img.save(out, format="PNG", compress_level=1, optimize=False)
         mime_type = "image/png"
 
     mapping = CaptureMapping(

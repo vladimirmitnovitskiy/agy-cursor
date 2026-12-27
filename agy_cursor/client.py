@@ -122,7 +122,7 @@ def ensure_daemon(
     while time.monotonic() < deadline:
         if is_running(socket_path=socket_path, endpoint_file=endpoint_file):
             return
-        time.sleep(0.1)
+        time.sleep(0.05)
 
     target = endpoint_file or config.ENDPOINT_FILE if config.IS_WINDOWS else (socket_path or config.SOCKET_PATH)
     raise DaemonError(
@@ -140,12 +140,29 @@ def call(
     socket_path: Path | None = None,
     endpoint_file: Path | None = None,
 ) -> Any:
-    if auto_start:
+    if not auto_start:
+        return _send_once(
+            method,
+            params=params,
+            timeout=timeout,
+            socket_path=socket_path,
+            endpoint_file=endpoint_file,
+        )
+    # Fast path: connect directly without a separate ping round-trip.
+    try:
+        return _send_once(
+            method,
+            params=params,
+            timeout=timeout,
+            socket_path=socket_path,
+            endpoint_file=endpoint_file,
+        )
+    except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError):
         ensure_daemon(socket_path=socket_path, endpoint_file=endpoint_file)
-    return _send_once(
-        method,
-        params=params,
-        timeout=timeout,
-        socket_path=socket_path,
-        endpoint_file=endpoint_file,
-    )
+        return _send_once(
+            method,
+            params=params,
+            timeout=timeout,
+            socket_path=socket_path,
+            endpoint_file=endpoint_file,
+        )

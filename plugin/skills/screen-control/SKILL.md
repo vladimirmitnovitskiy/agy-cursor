@@ -34,9 +34,13 @@ Antigravity CLI and Antigravity GUI.
    session (including any resize or region crop). Use `coord_space="logical"`
    for compositor logical coordinates or `coord_space="normalized"` for
    `0..1000`.
-3. **Verify actions**: Set `screenshot_after=true` on `mouse_click`,
-   `mouse_drag`, `mouse_scroll`, `keyboard_key`, or `keyboard_type` to inspect
-   the result in the same turn.
+3. **Minimize round-trips**:
+   - Prefer `batch_actions` whenever executing multiple known steps (e.g.,
+     `click` → `type` → `key` → `wait`) — it runs them in one MCP turn and
+     returns a single final screenshot.
+   - For single steps, set `screenshot_after=true` on `mouse_click`,
+     `mouse_drag`, `mouse_scroll`, `keyboard_key`, or `keyboard_type` to inspect
+     the result in the same turn.
 4. **Layouts & typing**:
    - `keyboard_key` uses Linux evdev keycodes on portal/ydotool backends, so
      hotkeys like `ctrl+c`, `ctrl+v`, `ctrl+shift+t`, `alt+Tab`, and `super`

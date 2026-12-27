@@ -77,11 +77,11 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "monitor": {"type": "integer", "minimum": 0, "default": 0},
                 "format": {"type": "string", "enum": ["jpeg", "png"], "default": "jpeg"},
-                "quality": {"type": "integer", "minimum": 1, "maximum": 95, "default": 82},
+                "quality": {"type": "integer", "minimum": 1, "maximum": 95, "default": 76},
                 "max_width": {
                     "type": "integer",
                     "minimum": 0,
-                    "default": 1440,
+                    "default": 1280,
                     "description": "Maximum image width in pixels (0 = full logical resolution).",
                 },
                 "region": {
@@ -138,9 +138,9 @@ TOOLS: list[dict[str, Any]] = [
                 "monitor": {"type": "integer", "minimum": 0, "default": 0},
                 "coord_space": COORD_SPACE_PROP,
                 "smooth": {"type": "boolean", "default": False},
-                "duration_ms": {"type": "integer", "minimum": 0, "maximum": 5000, "default": 200},
+                "duration_ms": {"type": "integer", "minimum": 0, "maximum": 5000, "default": 120},
                 "screenshot_after": {"type": "boolean", "default": False},
-                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 3000, "default": 150},
+                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 3000, "default": 40},
             },
             "additionalProperties": False,
         },
@@ -164,10 +164,10 @@ TOOLS: list[dict[str, Any]] = [
                     "default": "left",
                 },
                 "clicks": {"type": "integer", "minimum": 1, "maximum": 5, "default": 1},
-                "hold_ms": {"type": "integer", "minimum": 5, "maximum": 2000, "default": 25},
+                "hold_ms": {"type": "integer", "minimum": 5, "maximum": 2000, "default": 15},
                 "coord_space": COORD_SPACE_PROP,
                 "screenshot_after": {"type": "boolean", "default": False},
-                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 3000, "default": 150},
+                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 3000, "default": 40},
             },
             "additionalProperties": False,
         },
@@ -208,11 +208,11 @@ TOOLS: list[dict[str, Any]] = [
                     "enum": ["left", "right", "middle"],
                     "default": "left",
                 },
-                "duration_ms": {"type": "integer", "minimum": 0, "maximum": 5000, "default": 300},
-                "steps": {"type": "integer", "minimum": 2, "maximum": 120, "default": 18},
+                "duration_ms": {"type": "integer", "minimum": 0, "maximum": 5000, "default": 150},
+                "steps": {"type": "integer", "minimum": 2, "maximum": 120, "default": 10},
                 "coord_space": COORD_SPACE_PROP,
                 "screenshot_after": {"type": "boolean", "default": False},
-                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 3000, "default": 150},
+                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 3000, "default": 40},
             },
             "required": ["start_x", "start_y", "end_x", "end_y"],
             "additionalProperties": False,
@@ -235,7 +235,7 @@ TOOLS: list[dict[str, Any]] = [
                 "coord_space": COORD_SPACE_PROP,
                 "smooth": {"type": "boolean", "default": False},
                 "screenshot_after": {"type": "boolean", "default": False},
-                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 3000, "default": 150},
+                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 3000, "default": 40},
             },
             "additionalProperties": False,
         },
@@ -252,9 +252,9 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "combo": {"type": "string"},
                 "action": {"type": "string", "enum": ["tap", "down", "up"], "default": "tap"},
-                "hold_ms": {"type": "integer", "minimum": 5, "maximum": 2000, "default": 20},
+                "hold_ms": {"type": "integer", "minimum": 5, "maximum": 2000, "default": 15},
                 "screenshot_after": {"type": "boolean", "default": False},
-                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 3000, "default": 150},
+                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 3000, "default": 40},
                 "monitor": {"type": "integer", "minimum": 0, "default": 0},
             },
             "required": ["combo"],
@@ -278,9 +278,9 @@ TOOLS: list[dict[str, Any]] = [
                 "paste_shortcut": {"type": "string", "default": "ctrl+v"},
                 "restore_clipboard": {"type": "boolean", "default": True},
                 "press_enter": {"type": "boolean", "default": False},
-                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 200, "default": 8},
+                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 200, "default": 4},
                 "screenshot_after": {"type": "boolean", "default": False},
-                "screenshot_delay_ms": {"type": "integer", "minimum": 0, "maximum": 3000, "default": 150},
+                "screenshot_delay_ms": {"type": "integer", "minimum": 0, "maximum": 3000, "default": 60},
                 "monitor": {"type": "integer", "minimum": 0, "default": 0},
             },
             "required": ["text"],
@@ -299,6 +299,47 @@ TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {"text": {"type": "string"}},
             "required": ["text"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "batch_actions",
+        "description": (
+            "Execute a sequence of UI actions in a single tool call to avoid extra "
+            "round-trips. Each step is an object with 'action': 'move', 'click', "
+            "'button', 'drag', 'scroll', 'key', 'type', 'wait' (ms), or 'capture', "
+            "plus that tool's parameters. Optionally appends a final screenshot via "
+            "screenshot_after=true."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "actions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "action": {
+                                "type": "string",
+                                "enum": ["move", "click", "button", "drag", "scroll", "key", "type", "wait", "capture"],
+                            },
+                            "ms": {"type": "integer", "minimum": 0, "maximum": 10000},
+                        },
+                        "required": ["action"],
+                        "additionalProperties": True,
+                    },
+                },
+                "stop_on_error": {"type": "boolean", "default": True},
+                "screenshot_after": {"type": "boolean", "default": True},
+                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 3000, "default": 40},
+                "monitor": {"type": "integer", "minimum": 0, "default": 0},
+                "max_width": {"type": "integer", "minimum": 0, "default": 1280},
+                "quality": {"type": "integer", "minimum": 1, "maximum": 95, "default": 76},
+                "grid": {"type": "boolean", "default": False},
+            },
+            "required": ["actions"],
             "additionalProperties": False,
         },
     },
@@ -365,11 +406,19 @@ class McpServer:
             {"type": "text", "text": json.dumps(base_result, ensure_ascii=False, indent=2)}
         ]
         if args.get("screenshot_after"):
-            delay_ms = int(args.get(delay_key, 150))
+            default_delay = 60 if delay_key == "screenshot_delay_ms" else 40
+            delay_ms = int(args.get(delay_key, default_delay))
             if delay_ms > 0:
                 time.sleep(delay_ms / 1000.0)
             monitor = int(args.get("monitor", 0))
-            content.extend(self._capture_content({"monitor": monitor, "fresh": True}))
+            shot_params: dict[str, Any] = {
+                "monitor": monitor,
+                "fresh": True,
+                "max_width": int(args.get("max_width", 1280)),
+                "quality": int(args.get("quality", 76)),
+                "grid": bool(args.get("grid", False)),
+            }
+            content.extend(self._capture_content(shot_params))
         return content
 
     def call_tool(self, name: str, args: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
@@ -426,8 +475,8 @@ class McpServer:
                 params = {
                     "monitor": monitor,
                     "format": args.get("format", "jpeg"),
-                    "quality": int(args.get("quality", 82)),
-                    "max_width": int(args.get("max_width", 1440)),
+                    "quality": int(args.get("quality", 76)),
+                    "max_width": int(args.get("max_width", 1280)),
                     "region": logical_region,
                     "grid": bool(args.get("grid", False)),
                     "grid_step": int(args.get("grid_step", 0)),
@@ -460,7 +509,7 @@ class McpServer:
                             "y": ly,
                             "monitor": monitor,
                             "smooth": bool(args.get("smooth", False)),
-                            "duration_ms": int(args.get("duration_ms", 200)),
+                            "duration_ms": int(args.get("duration_ms", 120)),
                         },
                     )
                 return (self._maybe_after_shot(args, res), False)
@@ -480,7 +529,7 @@ class McpServer:
                         "monitor": monitor,
                         "button": args.get("button", "left"),
                         "clicks": int(args.get("clicks", 1)),
-                        "hold_ms": int(args.get("hold_ms", 25)),
+                        "hold_ms": int(args.get("hold_ms", 15)),
                     },
                 )
                 return (self._maybe_after_shot(args, res), False)
@@ -506,8 +555,8 @@ class McpServer:
                         "end_y": ey,
                         "monitor": monitor,
                         "button": args.get("button", "left"),
-                        "duration_ms": int(args.get("duration_ms", 300)),
-                        "steps": int(args.get("steps", 18)),
+                        "duration_ms": int(args.get("duration_ms", 150)),
+                        "steps": int(args.get("steps", 10)),
                     },
                 )
                 return (self._maybe_after_shot(args, res), False)
@@ -538,7 +587,7 @@ class McpServer:
                     {
                         "combo": args["combo"],
                         "action": args.get("action", "tap"),
-                        "hold_ms": int(args.get("hold_ms", 20)),
+                        "hold_ms": int(args.get("hold_ms", 15)),
                     },
                 )
                 return (self._maybe_after_shot(args, res), False)
@@ -552,7 +601,7 @@ class McpServer:
                         "paste_shortcut": args.get("paste_shortcut", "ctrl+v"),
                         "restore_clipboard": bool(args.get("restore_clipboard", True)),
                         "press_enter": bool(args.get("press_enter", False)),
-                        "delay_ms": int(args.get("delay_ms", 8)),
+                        "delay_ms": int(args.get("delay_ms", 4)),
                     },
                 )
                 return (
@@ -568,9 +617,91 @@ class McpServer:
                 res = client.call("clipboard_set", {"text": args["text"]})
                 return ([{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}], False)
 
+            if name == "batch_actions":
+                return self._run_batch(args)
+
             return ([{"type": "text", "text": f"Unknown tool: {name}"}], True)
         except Exception as exc:
             return ([{"type": "text", "text": f"Error: {exc}"}], True)
+
+    def _run_batch(self, args: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
+        action_map = {
+            "move": "mouse_move",
+            "click": "mouse_click",
+            "button": "mouse_button",
+            "drag": "mouse_drag",
+            "scroll": "mouse_scroll",
+            "key": "keyboard_key",
+            "type": "keyboard_type",
+            "capture": "screen_capture",
+        }
+        steps = args.get("actions") or []
+        if not isinstance(steps, list) or not steps:
+            raise ValueError("batch_actions requires a non-empty 'actions' list")
+        stop_on_error = bool(args.get("stop_on_error", True))
+        results: list[dict[str, Any]] = []
+        extra_images: list[dict[str, Any]] = []
+        had_error = False
+
+        for idx, raw_step in enumerate(steps):
+            if not isinstance(raw_step, dict) or "action" not in raw_step:
+                err_msg = f"Step {idx} must be an object with an 'action' field"
+                results.append({"step": idx, "ok": False, "error": err_msg})
+                had_error = True
+                if stop_on_error:
+                    break
+                continue
+            act = str(raw_step["action"]).strip().lower()
+            step_args = {k: v for k, v in raw_step.items() if k != "action"}
+            # Prevent accidental nested screenshots unless step itself is 'capture'.
+            step_args.pop("screenshot_after", None)
+            if act == "wait":
+                ms = max(0, min(10000, int(step_args.get("ms", 100))))
+                time.sleep(ms / 1000.0)
+                results.append({"step": idx, "action": "wait", "ms": ms, "ok": True})
+                continue
+            tool_name = action_map.get(act)
+            if tool_name is None:
+                results.append({"step": idx, "action": act, "ok": False, "error": f"Unknown action: {act!r}"})
+                had_error = True
+                if stop_on_error:
+                    break
+                continue
+            step_content, step_err = self.call_tool(tool_name, step_args)
+            if step_err:
+                had_error = True
+                txt = step_content[0].get("text", "") if step_content else "error"
+                results.append({"step": idx, "action": act, "ok": False, "error": txt})
+                if stop_on_error:
+                    break
+            else:
+                text_parts = [c["text"] for c in step_content if c.get("type") == "text"]
+                img_parts = [c for c in step_content if c.get("type") == "image"]
+                extra_images.extend(img_parts)
+                results.append({"step": idx, "action": act, "ok": True, "result": "\n".join(text_parts)})
+
+        content: list[dict[str, Any]] = [
+            {"type": "text", "text": json.dumps({"steps": results, "ok": not had_error}, ensure_ascii=False, indent=2)}
+        ]
+        if args.get("screenshot_after", True) and not (had_error and stop_on_error and not results):
+            delay_ms = int(args.get("delay_ms", 40))
+            if delay_ms > 0:
+                time.sleep(delay_ms / 1000.0)
+            shot_params: dict[str, Any] = {
+                "monitor": int(args.get("monitor", 0)),
+                "fresh": True,
+                "max_width": int(args.get("max_width", 1280)),
+                "quality": int(args.get("quality", 76)),
+                "grid": bool(args.get("grid", False)),
+            }
+            try:
+                content.extend(self._capture_content(shot_params))
+            except Exception as exc:
+                had_error = True
+                content.append({"type": "text", "text": f"Final screenshot error: {exc}"})
+        elif extra_images:
+            content.extend(extra_images[-1:])
+        return (content, had_error)
 
     def handle_message(self, msg: dict[str, Any]) -> dict[str, Any] | None:
         method = msg.get("method")

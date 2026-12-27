@@ -683,8 +683,8 @@ class WindowsBackend:
         *,
         monitor: int = 0,
         fmt: str = "jpeg",
-        quality: int = 82,
-        max_width: int = 1440,
+        quality: int = 76,
+        max_width: int = 1280,
         region: dict[str, Any] | None = None,
         grid: bool = False,
         grid_step: int = 0,
@@ -729,8 +729,8 @@ class WindowsBackend:
         dy: float | None = None,
         monitor: int = 0,
         smooth: bool = False,
-        duration_ms: int = 200,
-        steps: int = 12,
+        duration_ms: int = 120,
+        steps: int = 8,
     ) -> dict[str, Any]:
         mon = self._require_monitor(monitor)
         if dx is not None or dy is not None:
@@ -798,13 +798,13 @@ class WindowsBackend:
         monitor: int = 0,
         button: str = "left",
         clicks: int = 1,
-        hold_ms: int = 25,
-        interval_ms: int = 60,
+        hold_ms: int = 15,
+        interval_ms: int = 40,
     ) -> dict[str, Any]:
         moved = None
         if x is not None and y is not None:
             moved = self.move(x=x, y=y, monitor=monitor)
-            time.sleep(0.02)
+            time.sleep(0.01)
         else:
             self._require_monitor(monitor)
 
@@ -834,8 +834,8 @@ class WindowsBackend:
         end_y: float,
         monitor: int = 0,
         button: str = "left",
-        duration_ms: int = 300,
-        steps: int = 18,
+        duration_ms: int = 150,
+        steps: int = 10,
     ) -> dict[str, Any]:
         mon = self._require_monitor(monitor)
         sx, sy = self._global_xy(mon, start_x, start_y)
@@ -1008,7 +1008,7 @@ class WindowsBackend:
         paste_shortcut: str = "ctrl+v",
         restore_clipboard: bool = True,
         press_enter: bool = False,
-        delay_ms: int = 8,
+        delay_ms: int = 0,
     ) -> dict[str, Any]:
         self._require_monitor(0)
         m = method.strip().lower()
@@ -1019,10 +1019,10 @@ class WindowsBackend:
         if m == "clipboard":
             prev_info = self.clipboard_get() if restore_clipboard else {"available": False, "text": ""}
             self.clipboard_set(text=text)
-            time.sleep(0.03)
+            time.sleep(0.02)
             self.key_combo(combo=paste_shortcut, action="tap")
             if restore_clipboard and prev_info["available"]:
-                time.sleep(0.2)
+                time.sleep(0.15)
                 try:
                     self.clipboard_set(text=prev_info["text"])
                     clipboard_restored = True
@@ -1036,36 +1036,64 @@ class WindowsBackend:
             # depending on keyboard layout or clobbering the user's clipboard.
             units = text_to_utf16_units(text)
             delay_s = max(0.0, min(0.2, delay_ms / 1000.0))
-            i = 0
-            while i < len(units):
-                unit = units[i]
-                if unit == 0x000A:  # \n
-                    self._send_inputs([self._make_key_input(0x0D, True), self._make_key_input(0x0D, False)])
-                elif unit == 0x0009:  # \t
-                    self._send_inputs([self._make_key_input(0x09, True), self._make_key_input(0x09, False)])
-                elif 0xD800 <= unit <= 0xDBFF and i + 1 < len(units) and 0xDC00 <= units[i + 1] <= 0xDFFF:
-                    # Send UTF-16 surrogate pair (e.g. emoji) in a single SendInput batch.
-                    low = units[i + 1]
-                    self._send_inputs(
-                        [
+            if delay_s == 0.0:
+                # Batch events into chunks of 256 INPUT structs for instant typing.
+                batch: list[INPUT] = []
+                i = 0
+                while i < len(units):
+                    unit = units[i]
+                    if unit == 0x000A:
+                        batch.extend([self._make_key_input(0x0D, True), self._make_key_input(0x0D, False)])
+                    elif unit == 0x0009:
+                        batch.extend([self._make_key_input(0x09, True), self._make_key_input(0x09, False)])
+                    elif 0xD800 <= unit <= 0xDBFF and i + 1 < len(units) and 0xDC00 <= units[i + 1] <= 0xDFFF:
+                        low = units[i + 1]
+                        batch.extend([
                             self._make_unicode_input(unit, True),
                             self._make_unicode_input(low, True),
                             self._make_unicode_input(unit, False),
                             self._make_unicode_input(low, False),
-                        ]
-                    )
+                        ])
+                        i += 1
+                    else:
+                        batch.extend([
+                            self._make_unicode_input(unit, True),
+                            self._make_unicode_input(unit, False),
+                        ])
+                    if len(batch) >= 256:
+                        self._send_inputs(batch)
+                        batch.clear()
                     i += 1
-                else:
-                    self._send_inputs(
-                        [self._make_unicode_input(unit, True), self._make_unicode_input(unit, False)]
-                    )
-                if delay_s > 0:
+                if batch:
+                    self._send_inputs(batch)
+            else:
+                i = 0
+                while i < len(units):
+                    unit = units[i]
+                    if unit == 0x000A:  # \n
+                        self._send_inputs([self._make_key_input(0x0D, True), self._make_key_input(0x0D, False)])
+                    elif unit == 0x0009:  # \t
+                        self._send_inputs([self._make_key_input(0x09, True), self._make_key_input(0x09, False)])
+                    elif 0xD800 <= unit <= 0xDBFF and i + 1 < len(units) and 0xDC00 <= units[i + 1] <= 0xDFFF:
+                        low = units[i + 1]
+                        self._send_inputs([
+                            self._make_unicode_input(unit, True),
+                            self._make_unicode_input(low, True),
+                            self._make_unicode_input(unit, False),
+                            self._make_unicode_input(low, False),
+                        ])
+                        i += 1
+                    else:
+                        self._send_inputs([
+                            self._make_unicode_input(unit, True),
+                            self._make_unicode_input(unit, False),
+                        ])
                     time.sleep(delay_s)
-                i += 1
+                    i += 1
             used = "unicode"
 
         if press_enter:
-            time.sleep(0.02)
+            time.sleep(0.01)
             self.key_combo(combo="Return", action="tap")
 
         res: dict[str, Any] = {

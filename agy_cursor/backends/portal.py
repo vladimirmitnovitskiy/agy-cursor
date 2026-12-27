@@ -106,17 +106,39 @@ def _load_gi() -> tuple[Any, Any, Any, Any, Any]:
     return GLib, Gio, Xdp, Gst, GstVideo
 
 
-def _extract_rowstride(sample: Any, width: int, height: int, GstVideo: Any) -> int:
+_RAW_FORMATS: dict[str, tuple[str, int]] = {
+    "RGB": ("RGB", 3),
+    "BGR": ("BGR", 3),
+    "BGRx": ("BGRX", 4),
+    "BGRA": ("BGRX", 4),
+    "RGBx": ("RGBX", 4),
+    "RGBA": ("RGBX", 4),
+}
+
+
+def _extract_rowstride(sample: Any, width: int, bpp: int, GstVideo: Any) -> int:
     if GstVideo is not None:
         caps = sample.get_caps()
         if caps is not None:
             try:
                 info = GstVideo.VideoInfo.new_from_caps(caps)
-                if info is not None and info.stride[0] >= width * 3:
+                if info is not None and info.stride[0] >= width * bpp:
                     return int(info.stride[0])
             except Exception:
                 pass
-    return ((width * 3) + 3) & ~3
+    return ((width * bpp) + 3) & ~3
+
+
+def _sample_dimensions(sample: Any) -> tuple[int, int] | None:
+    caps = sample.get_caps()
+    if caps is None or caps.get_size() == 0:
+        return None
+    struct = caps.get_structure(0)
+    ok_w, width = struct.get_int("width")
+    ok_h, height = struct.get_int("height")
+    if not (ok_w and ok_h and width > 0 and height > 0):
+        return None
+    return (int(width), int(height))
 
 
 def _sample_to_pil(sample: Any, GstVideo: Any) -> Image.Image | None:
@@ -129,6 +151,8 @@ def _sample_to_pil(sample: Any, GstVideo: Any) -> Image.Image | None:
     ok_h, height = struct.get_int("height")
     if not (ok_w and ok_h and width > 0 and height > 0):
         return None
+    fmt_name = struct.get_string("format") or "RGB"
+    raw_mode, bpp = _RAW_FORMATS.get(fmt_name, ("RGB", 3))
     buf_size = int(buf.get_size())
     if buf_size <= 0:
         return None
@@ -138,13 +162,13 @@ def _sample_to_pil(sample: Any, GstVideo: Any) -> Image.Image | None:
     if not data:
         return None
 
-    stride = _extract_rowstride(sample, width, height, GstVideo)
+    stride = _extract_rowstride(sample, width, bpp, GstVideo)
     if stride * height > len(data):
-        if width * 3 * height <= len(data):
-            stride = width * 3
+        if width * bpp * height <= len(data):
+            stride = width * bpp
         else:
             return None
-    return Image.frombytes("RGB", (width, height), data, "raw", "RGB", stride, 1)
+    return Image.frombytes("RGB", (width, height), data, "raw", raw_mode, stride, 1)
 
 
 def _build_pipewiresrc_spec(
@@ -567,7 +591,9 @@ class MonitorStream:
     pipeline: Any = None
     appsink: Any = None
     bus_watch_id: int | None = None
+    latest_sample: Any = None
     latest_frame: Image.Image | None = None
+    decoded_seq: int = -1
     latest_size: tuple[int, int] = (0, 0)
     frame_seq: int = 0
     frame_ts: float = 0.0
@@ -588,7 +614,7 @@ class MonitorStream:
             "source_type": self.source_type,
             "stream_id": self.stream_id,
             "mapping_id": self.mapping_id,
-            "has_frame": self.latest_frame is not None,
+            "has_frame": (self.latest_sample is not None or self.latest_frame is not None),
             "frame_seq": self.frame_seq,
             "error": self.error,
         }
@@ -861,8 +887,10 @@ class PortalBackend:
             raise RuntimeError(f"open_pipewire_remote returned invalid fd {pw_fd}")
 
         src_spec = _build_pipewiresrc_spec(Gst, pw_fd, stream.node_id, stream.serial)
+        # Accept native compositor RGB/BGRx formats so videoconvert operates in
+        # zero-cost passthrough mode on Wayland (still converts exotic formats).
         pipeline_desc = (
-            f"{src_spec} ! videoconvert ! video/x-raw,format=RGB"
+            f"{src_spec} ! videoconvert ! video/x-raw,format={{BGRx,BGRA,RGBx,RGBA,RGB,BGR}}"
             " ! appsink name=sink emit-signals=true max-buffers=1 drop=true sync=false"
         )
         log.info("Starting PipeWire pipeline for monitor %d: %s", stream.index, pipeline_desc)
@@ -877,21 +905,18 @@ class PortalBackend:
                 return Gst.FlowReturn.OK
             sample = sink.emit("pull-sample")
             if sample is not None:
-                try:
-                    img = _sample_to_pil(sample, self._GstVideo)
-                except Exception:
-                    log.exception("Failed to convert PipeWire sample to PIL image")
-                    img = None
-                if img is not None:
+                # Store raw Gst.Sample lazily — zero buffer copies or PIL decode while idle.
+                dims = _sample_dimensions(sample)
+                if dims is not None:
                     now = time.monotonic()
                     with self._frame_cond:
-                        stream.latest_frame = img
-                        stream.latest_size = img.size
+                        stream.latest_sample = sample
+                        stream.latest_size = dims
                         stream.frame_seq += 1
                         stream.frame_ts = now
                         stream.error = None
                         if stream.logical_w <= 0 or stream.logical_h <= 0:
-                            stream.logical_w, stream.logical_h = img.size
+                            stream.logical_w, stream.logical_h = dims
                         self._frame_cond.notify_all()
             return Gst.FlowReturn.OK
 
@@ -950,6 +975,7 @@ class PortalBackend:
                 pass
             stream.pipeline = None
             stream.appsink = None
+            stream.latest_sample = None
 
     def _restart_stream_pipeline(self, monitor: int) -> None:
         def _do_restart() -> None:
@@ -1295,7 +1321,8 @@ class PortalBackend:
                 if not self._connected or monitor >= len(self._streams):
                     raise RuntimeError(self._last_error or "Portal session is not connected")
                 st = self._streams[monitor]
-                ready = st.latest_frame is not None and st.frame_seq >= min_seq
+                has_any = st.latest_sample is not None or st.latest_frame is not None
+                ready = has_any and st.frame_seq >= min_seq
                 if ready and (after_ts is None or st.frame_ts >= after_ts):
                     return st
                 if st.error and restarts < max_restarts:
@@ -1318,9 +1345,9 @@ class PortalBackend:
                     continue
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    if st.latest_frame is not None and not st.error:
+                    if has_any and not st.error:
                         return st
-                    if st.latest_frame is not None and after_ts is not None:
+                    if has_any and after_ts is not None:
                         return st
                     raise RuntimeError(
                         st.error or f"Timed out waiting for first video frame on monitor {monitor}"
@@ -1332,19 +1359,19 @@ class PortalBackend:
         *,
         monitor: int = 0,
         fmt: str = "jpeg",
-        quality: int = 82,
-        max_width: int = 1440,
+        quality: int = 76,
+        max_width: int = 1280,
         region: dict[str, Any] | None = None,
         grid: bool = False,
         grid_step: int = 0,
         grid_space: str = "image",
         fresh: bool = True,
-        wait_ms: int = 350,
+        wait_ms: int = 120,
     ) -> tuple[bytes, str, imaging.CaptureMapping]:
         st = self._require_stream(monitor)
         with self._frame_cond:
             current_seq = st.frame_seq
-            has_frame = st.latest_frame is not None
+            has_frame = st.latest_sample is not None or st.latest_frame is not None
             had_error = st.error is not None
             action_ts = self._last_action_ts
 
@@ -1377,22 +1404,39 @@ class PortalBackend:
                 monitor,
                 min_seq=current_seq + 1,
                 after_ts=action_ts,
-                timeout=max(0.05, wait_ms / 1000.0),
+                timeout=max(0.03, wait_ms / 1000.0),
             )
 
         with self._frame_cond:
-            frame = st.latest_frame
-            if frame is None:
-                raise RuntimeError(st.error or "No frame available yet")
-            frame_copy = frame.copy()
-            logical_w = st.logical_w or frame_copy.width
-            logical_h = st.logical_h or frame_copy.height
+            sample = st.latest_sample
+            seq = st.frame_seq
+            cached = st.latest_frame
+            cached_seq = st.decoded_seq
+            logical_w = st.logical_w
+            logical_h = st.logical_h
             origin_x = st.origin_x
             origin_y = st.origin_y
             stream_id = st.node_id
 
+        # Lazy decode outside lock; reuse cached PIL image if frame_seq has not changed.
+        if cached is not None and (sample is None or cached_seq == seq):
+            frame = cached
+        elif sample is not None:
+            frame = _sample_to_pil(sample, self._GstVideo)
+            if frame is None:
+                raise RuntimeError(st.error or "Failed to decode PipeWire video frame")
+            with self._frame_cond:
+                if st.frame_seq == seq:
+                    st.latest_frame = frame
+                    st.decoded_seq = seq
+        else:
+            raise RuntimeError(st.error or "No frame available yet")
+
+        logical_w = logical_w or frame.width
+        logical_h = logical_h or frame.height
+
         return imaging.process_capture(
-            frame_copy,
+            frame,
             monitor=monitor,
             stream_id=stream_id,
             origin_x=origin_x,
@@ -1473,8 +1517,8 @@ class PortalBackend:
         dy: float | None = None,
         monitor: int = 0,
         smooth: bool = False,
-        duration_ms: int = 200,
-        steps: int = 12,
+        duration_ms: int = 120,
+        steps: int = 8,
     ) -> dict[str, Any]:
         st = self._require_stream(monitor)
         self._require_input_permission(DEVICE_POINTER, "mouse_move")
@@ -1578,13 +1622,13 @@ class PortalBackend:
         monitor: int = 0,
         button: str = "left",
         clicks: int = 1,
-        hold_ms: int = 25,
-        interval_ms: int = 60,
+        hold_ms: int = 15,
+        interval_ms: int = 40,
     ) -> dict[str, Any]:
         moved = None
         if x is not None and y is not None:
             moved = self.move(x=x, y=y, monitor=monitor)
-            time.sleep(0.02)
+            time.sleep(0.01)
         else:
             self._require_stream(monitor)
             self._require_input_permission(DEVICE_POINTER, "mouse_click")
@@ -1626,8 +1670,8 @@ class PortalBackend:
         end_y: float,
         monitor: int = 0,
         button: str = "left",
-        duration_ms: int = 300,
-        steps: int = 18,
+        duration_ms: int = 150,
+        steps: int = 10,
     ) -> dict[str, Any]:
         st = self._require_stream(monitor)
         self._require_input_permission(DEVICE_POINTER, "mouse_drag")
@@ -1636,7 +1680,7 @@ class PortalBackend:
         code = keymap.resolve_button(button)
 
         self.move(x=sx, y=sy, monitor=monitor)
-        time.sleep(0.04)
+        time.sleep(0.02)
 
         def _press() -> None:
             self._sess_pointer_button(code, True)
@@ -1674,7 +1718,7 @@ class PortalBackend:
                         )
                         self._last_pointer = {"monitor": monitor, "x": ix, "y": iy, "estimated": False}
                         time.sleep(interval)
-                time.sleep(0.03)
+                time.sleep(0.015)
             finally:
                 self._call_on_loop(_release)
         except Exception as exc:
@@ -1742,7 +1786,7 @@ class PortalBackend:
         *,
         combo: str,
         action: str = "tap",
-        hold_ms: int = 20,
+        hold_ms: int = 15,
     ) -> dict[str, Any]:
         self._require_stream(0)
         self._require_input_permission(DEVICE_KEYBOARD, "keyboard_key")
@@ -1752,12 +1796,23 @@ class PortalBackend:
             raise ValueError(f"Unknown key action {action!r}. Valid: tap, down, up")
 
         hold_s = max(0.005, min(2.0, hold_ms / 1000.0))
-        if act == "down":
-            for spec in specs:
-                self._emit_key(spec, True)
-        elif act == "up":
-            for spec in reversed(specs):
-                self._emit_key(spec, False)
+        if act in ("down", "up"):
+            pressed = act == "down"
+            ordered = specs if pressed else list(reversed(specs))
+
+            def _do_batch() -> None:
+                for s in ordered:
+                    self._sess_keyboard_key(s.is_keysym, s.code, pressed)
+                    pair = (s.is_keysym, s.code)
+                    if pressed:
+                        self._pressed_keys.add(pair)
+                    else:
+                        self._pressed_keys.discard(pair)
+
+            try:
+                self._call_on_loop(_do_batch)
+            except Exception as exc:
+                raise self._wrap_input_error(exc, DEVICE_KEYBOARD, "keyboard_key") from exc
         else:
             pressed_so_far: list[keymap.KeySpec] = []
             try:
@@ -1765,7 +1820,7 @@ class PortalBackend:
                     self._emit_key(spec, True)
                     pressed_so_far.append(spec)
                     if len(specs) > 1:
-                        time.sleep(0.015)
+                        time.sleep(0.008)
                 time.sleep(hold_s)
             finally:
                 for spec in reversed(pressed_so_far):
@@ -1774,7 +1829,7 @@ class PortalBackend:
                     except Exception:
                         pass
                     if len(pressed_so_far) > 1:
-                        time.sleep(0.01)
+                        time.sleep(0.006)
 
         self._last_action_ts = time.monotonic()
         return {
@@ -1794,7 +1849,7 @@ class PortalBackend:
         paste_shortcut: str = "ctrl+v",
         restore_clipboard: bool = True,
         press_enter: bool = False,
-        delay_ms: int = 8,
+        delay_ms: int = 4,
     ) -> dict[str, Any]:
         self._require_stream(0)
         self._require_input_permission(DEVICE_KEYBOARD, "keyboard_type")
@@ -1808,10 +1863,10 @@ class PortalBackend:
         if use_clip:
             previous = base.clipboard_read("wayland") if restore_clipboard else None
             base.clipboard_write(text, "wayland")
-            time.sleep(0.04)
+            time.sleep(0.02)
             self.key_combo(combo=paste_shortcut, action="tap")
             if restore_clipboard and previous is not None:
-                time.sleep(0.25)
+                time.sleep(0.15)
                 try:
                     base.clipboard_write(previous, "wayland")
                     clipboard_restored = True
@@ -1824,13 +1879,13 @@ class PortalBackend:
             for ch in text:
                 spec = keymap.char_to_keyspec(ch)
                 self._emit_key(spec, True)
-                time.sleep(0.008)
+                time.sleep(0.004)
                 self._emit_key(spec, False)
                 if delay_s > 0:
                     time.sleep(delay_s)
 
         if press_enter:
-            time.sleep(0.02)
+            time.sleep(0.01)
             self.key_combo(combo="Return", action="tap")
 
         self._last_action_ts = time.monotonic()

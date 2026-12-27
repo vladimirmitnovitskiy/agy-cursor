@@ -198,14 +198,14 @@ class CursorDaemon:
             image_bytes, mime_type, mapping = self.backend.capture(
                 monitor=int(params.get("monitor", 0)),
                 fmt=str(params.get("format", "jpeg")),
-                quality=int(params.get("quality", 82)),
-                max_width=int(params.get("max_width", 1440)),
+                quality=int(params.get("quality", 76)),
+                max_width=int(params.get("max_width", 1280)),
                 region=params.get("region"),
                 grid=bool(params.get("grid", False)),
                 grid_step=int(params.get("grid_step", 0)),
                 grid_space=str(params.get("grid_space", "image")),
                 fresh=bool(params.get("fresh", True)),
-                wait_ms=int(params.get("wait_ms", 350)),
+                wait_ms=int(params.get("wait_ms", 120)),
             )
             return {
                 "image_b64": base64.b64encode(image_bytes).decode("ascii"),
@@ -221,8 +221,8 @@ class CursorDaemon:
                 dy=params.get("dy"),
                 monitor=int(params.get("monitor", 0)),
                 smooth=bool(params.get("smooth", False)),
-                duration_ms=int(params.get("duration_ms", 200)),
-                steps=int(params.get("steps", 12)),
+                duration_ms=int(params.get("duration_ms", 120)),
+                steps=int(params.get("steps", 8)),
             )
         if method == "button":
             return self.backend.button(
@@ -236,8 +236,8 @@ class CursorDaemon:
                 monitor=int(params.get("monitor", 0)),
                 button=str(params.get("button", "left")),
                 clicks=int(params.get("clicks", 1)),
-                hold_ms=int(params.get("hold_ms", 25)),
-                interval_ms=int(params.get("interval_ms", 60)),
+                hold_ms=int(params.get("hold_ms", 15)),
+                interval_ms=int(params.get("interval_ms", 40)),
             )
         if method == "drag":
             return self.backend.drag(
@@ -247,8 +247,8 @@ class CursorDaemon:
                 end_y=float(params["end_y"]),
                 monitor=int(params.get("monitor", 0)),
                 button=str(params.get("button", "left")),
-                duration_ms=int(params.get("duration_ms", 300)),
-                steps=int(params.get("steps", 18)),
+                duration_ms=int(params.get("duration_ms", 150)),
+                steps=int(params.get("steps", 10)),
             )
         if method == "scroll":
             return self.backend.scroll(
@@ -263,7 +263,7 @@ class CursorDaemon:
             return self.backend.key_combo(
                 combo=str(params["combo"]),
                 action=str(params.get("action", "tap")),
-                hold_ms=int(params.get("hold_ms", 20)),
+                hold_ms=int(params.get("hold_ms", 15)),
             )
         if method == "type_text":
             return self.backend.type_text(
@@ -272,7 +272,7 @@ class CursorDaemon:
                 paste_shortcut=str(params.get("paste_shortcut", "ctrl+v")),
                 restore_clipboard=bool(params.get("restore_clipboard", True)),
                 press_enter=bool(params.get("press_enter", False)),
-                delay_ms=int(params.get("delay_ms", 8)),
+                delay_ms=int(params.get("delay_ms", 4)),
             )
         if method == "clipboard_get":
             return self.backend.clipboard_get()

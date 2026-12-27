@@ -575,7 +575,12 @@ class TestPortabilityAndBackends(unittest.TestCase):
         pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertEqual(pyproject["project"]["scripts"]["agy-cursor"], "agy_cursor.cli:main")
         for path in REPO_ROOT.rglob("*"):
-            if path.is_file() and "__pycache__" not in path.parts and path.name != "test_unit.py":
+            if (
+                path.is_file()
+                and "__pycache__" not in path.parts
+                and ".git" not in path.parts
+                and path.name != "test_unit.py"
+            ):
                 text = path.read_text(encoding="utf-8")
                 self.assertNotIn("/home/", text, f"Hardcoded /home/ path in {path}")
 
@@ -767,12 +772,14 @@ class TestWindowsBackendAndTcpIpc(unittest.TestCase):
 
     def test_windows_backend_mocked_actions(self) -> None:
         sent_events: list[tuple[int, int, int, int]] = []
+        send_calls: list[int] = []
 
         class _FakeUser32:
             def GetSystemMetrics(self, idx: int) -> int:
                 return {76: 0, 77: 0, 78: 1920, 79: 1080}[idx]
 
             def SendInput(self, count: int, arr, _size: int) -> int:
+                send_calls.append(count)
                 for i in range(count):
                     inp = arr[i]
                     if inp.type == windows.INPUT_MOUSE:
@@ -796,7 +803,11 @@ class TestWindowsBackendAndTcpIpc(unittest.TestCase):
         be.click(button="right", clicks=1)
         be.scroll(dy=2)
         be.key_combo(combo="ctrl+c")
+        send_calls.clear()
         be.type_text(text="Привет 😀")
+        # All UTF-16 events (including surrogate pair) batched into a single SendInput call.
+        self.assertEqual(len(send_calls), 1)
+        self.assertGreater(send_calls[0], 10)
 
         self.assertTrue(any(e[0] == 0 and (e[1] & windows.MOUSEEVENTF_ABSOLUTE) for e in sent_events))
         self.assertTrue(any(e[0] == 0 and e[1] == windows.MOUSEEVENTF_RIGHTDOWN for e in sent_events))
@@ -844,6 +855,135 @@ class TestWindowsBackendAndTcpIpc(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 t.join(timeout=2.0)
+
+
+class TestPerformanceOptimizations(unittest.TestCase):
+    def test_client_fast_path_skips_redundant_ping(self) -> None:
+        calls: list[str] = []
+
+        def _fake_send(method, **_kw):
+            calls.append(method)
+            return {"ok": True}
+
+        with mock.patch.object(client, "_send_once", side_effect=_fake_send), mock.patch.object(
+            client, "ensure_daemon"
+        ) as m_ensure:
+            client.call("status", auto_start=True)
+            self.assertEqual(calls, ["status"])
+            m_ensure.assert_not_called()
+
+    def test_portal_sample_to_pil_bgrx_channel_order_and_lazy_cache(self) -> None:
+        _GLib, _Gio, _Xdp, Gst, GstVideo = portal._load_gi()
+        Gst.init(None)
+        pipe = Gst.parse_launch(
+            "videotestsrc num-buffers=1 pattern=solid-color foreground-color=4294901760 "
+            "! video/x-raw,format=BGRx,width=64,height=48 "
+            "! videoconvert ! video/x-raw,format={BGRx,BGRA,RGBx,RGBA,RGB,BGR} "
+            "! appsink name=sink sync=false"
+        )
+        sink = pipe.get_by_name("sink")
+        pipe.set_state(Gst.State.PLAYING)
+        try:
+            sample = sink.emit("try-pull-sample", 3 * Gst.SECOND)
+            self.assertIsNotNone(sample)
+            self.assertEqual(portal._sample_dimensions(sample), (64, 48))
+
+            be = portal.PortalBackend()
+            be._GstVideo = GstVideo
+            be._connected = True
+            be._active_session_present = lambda: True  # type: ignore[assignment]
+            st = portal.MonitorStream(
+                index=0,
+                node_id=1,
+                serial=None,
+                origin_x=0,
+                origin_y=0,
+                logical_w=64,
+                logical_h=48,
+                source_type=1,
+                latest_sample=sample,
+                latest_size=(64, 48),
+                frame_seq=1,
+                frame_ts=1.0,
+            )
+            be._streams = [st]
+
+            with mock.patch.object(
+                portal, "_sample_to_pil", wraps=portal._sample_to_pil
+            ) as m_decode:
+                b1, mime1, _m1 = be.capture(monitor=0, fmt="png", fresh=False)
+                b2, _mime2, _m2 = be.capture(monitor=0, fmt="png", fresh=False)
+                self.assertEqual(mime1, "image/png")
+                self.assertEqual(m_decode.call_count, 1)  # second capture hits cache
+                img = Image.open(io.BytesIO(b1))
+                r, g, b = img.getpixel((0, 0))
+                self.assertGreater(r, 240)
+                self.assertLess(g, 15)
+                self.assertLess(b, 15)
+                self.assertEqual(len(b1), len(b2))
+        finally:
+            pipe.set_state(Gst.State.NULL)
+
+    def test_batch_actions_runs_sequence_and_returns_one_screenshot(self) -> None:
+        fake = _FakeBackend()
+        srv = mcp_server.McpServer()
+        calls: list[tuple[str, dict]] = []
+
+        def _fake_call(method, params=None, **_kw):
+            calls.append((method, params or {}))
+            if method == "capture":
+                data, mime, mapping = fake.capture(**(params or {}))
+                return {
+                    "image_b64": base64.b64encode(data).decode("ascii"),
+                    "mime_type": mime,
+                    "size_bytes": len(data),
+                    "mapping": mapping.to_dict(),
+                }
+            return {"ok": True, "method": method}
+
+        with mock.patch.object(client, "call", side_effect=_fake_call):
+            content, is_err = srv.call_tool(
+                "batch_actions",
+                {
+                    "actions": [
+                        {"action": "move", "x": 100, "y": 200, "coord_space": "logical"},
+                        {"action": "click", "x": 100, "y": 200, "coord_space": "logical"},
+                        {"action": "wait", "ms": 5},
+                        {"action": "key", "combo": "Return"},
+                        {"action": "type", "text": "ok"},
+                    ],
+                    "screenshot_after": True,
+                    "delay_ms": 0,
+                },
+            )
+        self.assertFalse(is_err)
+        self.assertEqual(
+            [c[0] for c in calls],
+            ["move", "click", "key_combo", "type_text", "capture"],
+        )
+        self.assertEqual(sum(1 for c in content if c.get("type") == "image"), 1)
+        # Default capture width is now 1280 for faster encode + lower LLM payload.
+        img_part = next(c for c in content if c.get("type") == "image")
+        self.assertEqual(Image.open(io.BytesIO(base64.b64decode(img_part["data"]))).size, (1280, 720))
+
+    def test_batch_actions_stops_on_error(self) -> None:
+        srv = mcp_server.McpServer()
+        with mock.patch.object(client, "call") as m_call:
+            content, is_err = srv.call_tool(
+                "batch_actions",
+                {
+                    "actions": [
+                        {"action": "nonexistent"},
+                        {"action": "key", "combo": "Return"},
+                    ],
+                    "stop_on_error": True,
+                    "screenshot_after": False,
+                },
+            )
+        self.assertTrue(is_err)
+        m_call.assert_not_called()
+        payload = json.loads(content[0]["text"])
+        self.assertEqual(len(payload["steps"]), 1)
 
 
 if __name__ == "__main__":

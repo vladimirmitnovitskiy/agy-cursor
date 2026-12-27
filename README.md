@@ -13,7 +13,8 @@ Works across **Linux (Wayland GNOME/KDE portal, wlroots, X11)** and **Windows 10
   - Linux/POSIX: private `AF_UNIX` socket (`0600`) with `fcntl.flock` lockfile.
   - Windows: loopback-only TCP (`127.0.0.1`, random port) secured with a 256-bit auth token (`hmac.compare_digest`) and `msvcrt.locking`.
 - **Per-client coordinate isolation**: each MCP client tracks its own last screenshot mapping (`image` → `logical`), so concurrent CLI and GUI sessions never overwrite each other's coordinates.
-- **Vision-friendly screenshots**: JPEG/PNG output, HiDPI downscaling, `region` crop/zoom, optional translucent labeled coordinate grid (`grid=true`), and `screenshot_after=true` on input actions.
+- **Vision-friendly, fast screenshots**: lazy PipeWire `Gst.Sample` capture (zero 60 FPS buffer copies or `videoconvert` work while idle), `BGRx`/`RGBx`/`RGB` passthrough, SIMD `reduce()` + `BILINEAR` downscaling (`~5×` faster than `LANCZOS` + `optimize=True`), JPEG/PNG output, `region` crop/zoom, optional translucent labeled coordinate grid (`grid=true`), and `screenshot_after=true` (`40 ms` default settle delay) on input actions.
+- **Direct IPC & batched actions**: skips redundant `ping` round-trips when the daemon is running, exposes `batch_actions` to execute multi-step UI sequences in a single MCP turn, and batches Windows `KEYEVENTF_UNICODE` typing into chunked `SendInput` calls.
 - **Accurate HiDPI & fractional scaling on GNOME/Mutter**:
   - Uses a built-in pure `Gio.DBus` `xdg-desktop-portal` client by default (avoids the `libportal 0.11.0` `persist_mode` bug on `xdg-desktop-portal 1.22+` while keeping persistent `restore_token` working).
   - Automatically works around the GNOME/Mutter 51.x fractional-scaling quirk where `NotifyPointerMotionAbsolute` validates bounds against logical `size` (rejecting buffer coords) yet scales internally by `logical / buffer`: anchors at a safe interior point `(logical_w/2, logical_h/2)` (never triggering the top-left hot corner) and finishes with exact 1:1 relative `NotifyPointerMotion`.
@@ -138,6 +139,7 @@ After running the installer:
 | `keyboard_key` | Key or hotkey combo (`Return`, `Escape`, `ctrl+c`, `ctrl+shift+t`, `alt+Tab`, `super`, `win+d`) |
 | `keyboard_type` | UTF-8 text input (`method="auto"\|"keysym"\|"clipboard"`, `paste_shortcut="ctrl+shift+v"` for Linux terminals) |
 | `clipboard_get` / `clipboard_set` | Read / write plain UTF-8 clipboard text |
+| `batch_actions` | Execute multiple steps (`move`, `click`, `button`, `drag`, `scroll`, `key`, `type`, `wait`, `capture`) in a single MCP turn with one optional final screenshot |
 
 By default in MCP, coordinates use `coord_space="image"` (pixel coordinates directly in the most recent `screen_capture` image, automatically mapped through resizing and `region` crops). You can also pass `"logical"` or `"normalized"` (`0..1000`).
 
